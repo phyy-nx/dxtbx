@@ -13,6 +13,9 @@
 
 #include <memory>
 #include <string>
+#include <cmath>
+#include <type_traits>
+#include <limits>
 #include <iostream>
 #include <scitbx/array_family/shared.h>
 #include <scitbx/array_family/versa.h>
@@ -519,6 +522,29 @@ namespace dxtbx { namespace model {
       DXTBX_ASSERT(data.accessor()[0] == image_size_[1]);
       DXTBX_ASSERT(data.accessor()[1] == image_size_[0]);
       DXTBX_ASSERT(data.accessor().all_eq(mask.accessor()));
+      if (std::is_integral<T>::value) {
+        // exp48: for integer data, lo <= x <= hi is ceil(lo) <= x <= floor(hi),
+        // compared without converting every pixel to double
+        double lo = std::ceil(trusted_range_[0]);
+        double hi = std::floor(trusted_range_[1]);
+        double tmin = (double)std::numeric_limits<T>::min();
+        double tmax = (double)std::numeric_limits<T>::max();
+        bool none = !(lo <= hi) || lo > tmax || hi < tmin;
+        if (none) {
+          for (std::size_t i = 0; i < mask.size(); ++i) mask[i] = false;
+          return;
+        }
+        if (mask.size() == 0) return;
+        T l = (T)std::max(lo, tmin);
+        T h = (T)std::min(hi, tmax);
+        const T *d = &data[0];
+        bool *m = &mask[0];
+        std::size_t n = mask.size();
+        for (std::size_t i = 0; i < n; ++i) {
+          m[i] = m[i] & (d[i] >= l) & (d[i] <= h);
+        }
+        return;
+      }
       for (std::size_t i = 0; i < mask.size(); ++i) {
         mask[i] =
           mask[i] & (trusted_range_[0] <= data[i]) & (data[i] <= trusted_range_[1]);
