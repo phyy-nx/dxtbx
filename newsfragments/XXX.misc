@@ -1,1 +1,3 @@
 Apply a couple optimizations to read DLS Nexus data ~30% faster
+Save 11ms per image read of Eiger 16M data by directly processing the native
+integer type
