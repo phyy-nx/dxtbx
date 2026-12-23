@@ -990,6 +990,17 @@ public:
   }
 
   /**
+   * exp48: the mask for an image without the trusted range applied (static
+   * mask plus any per-image masker), for callers that apply the trusted range
+   * themselves to the raw pixels they use.
+   * @param index The image index
+   * @returns The image mask
+   */
+  virtual Image<bool> get_mask_without_trusted_range(std::size_t index) {
+    return get_static_mask();
+  }
+
+  /**
    * @param index The image index
    * @returns the beam at index
    */
@@ -1388,6 +1399,22 @@ public:
 
     // Return the dynamic mask
     return get_trusted_range_mask(get_static_mask(dyn_mask), index);
+  }
+
+  /**
+   * exp48: as get_dynamic_mask, without the trusted range
+   */
+  virtual Image<bool> get_mask_without_trusted_range(std::size_t index) {
+    ImageSetData::masker_ptr masker = data_.masker();
+    Image<bool> dyn_mask;
+    if (masker != NULL) {
+      DXTBX_ASSERT(scan_ != NULL);
+      DXTBX_ASSERT(detector_ != NULL);
+      double scan_angle = rad_as_deg(
+        scan_->get_angle_from_image_index(index + scan_->get_image_range()[0]));
+      dyn_mask = masker->get_mask(*detector_, scan_angle);
+    }
+    return get_static_mask(dyn_mask);
   }
 
   /**

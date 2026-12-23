@@ -444,6 +444,15 @@ namespace dxtbx { namespace boost_python {
     return image_as_tuple<bool>(self.get_mask(index));
   }
 
+  boost::python::tuple ImageSet_get_static_mask(ImageSet &self) {
+    return image_as_tuple<bool>(self.get_static_mask());
+  }
+
+  boost::python::tuple ImageSet_get_mask_without_trusted_range(ImageSet &self,
+                                                               std::size_t index) {
+    return image_as_tuple<bool>(self.get_mask_without_trusted_range(index));
+  }
+
   /**
    * Wrapper for the external lookup items
    */
@@ -611,6 +620,8 @@ namespace dxtbx { namespace boost_python {
       .def("get_gain", &ImageSet_get_gain)
       .def("get_pedestal", &ImageSet_get_pedestal)
       .def("get_mask", &ImageSet_get_mask)
+      .def("get_static_mask", &ImageSet_get_static_mask)
+      .def("get_mask_without_trusted_range", &ImageSet_get_mask_without_trusted_range)
       .def("get_beam", &ImageSet::get_beam_for_image, (arg("index") = 0))
       .def("get_detector", &ImageSet::get_detector_for_image, (arg("index") = 0))
       .def("get_goniometer", &ImageSet::get_goniometer_for_image, (arg("index") = 0))
