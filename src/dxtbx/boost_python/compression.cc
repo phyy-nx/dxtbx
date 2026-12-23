@@ -1,4 +1,7 @@
 #include "compression.h"
+#if defined(__AVX512F__) && defined(__AVX512BW__)
+#include <immintrin.h>
+#endif
 #include "dxtbx/error.h"
 #include <assert.h>
 #include <cstdint>
@@ -121,6 +124,28 @@ unsigned int dxtbx::boost_python::cbf_decompress(const char *packed,
   bool le = little_endian();
 
   while ((j < packed_sz) && ((values - original) < values_sz)) {
+#if defined(__AVX512F__) && defined(__AVX512BW__)
+    // exp48: 16 one-byte deltas at a time when there is no escape byte among
+    // them: sign-extend to int32, inclusive prefix sum in the register, add
+    // the running value. Same output as the scalar loop.
+    if (j + 16 <= packed_sz && (std::size_t)(values - original) + 16 <= values_sz) {
+      __m128i b = _mm_loadu_si128((const __m128i *)(packed + j));
+      if (_mm_movemask_epi8(_mm_cmpeq_epi8(b, _mm_set1_epi8((char)0x80))) == 0) {
+        const __m512i zero = _mm512_setzero_si512();
+        __m512i v = _mm512_cvtepi8_epi32(b);
+        v = _mm512_add_epi32(v, _mm512_alignr_epi32(v, zero, 15));
+        v = _mm512_add_epi32(v, _mm512_alignr_epi32(v, zero, 14));
+        v = _mm512_add_epi32(v, _mm512_alignr_epi32(v, zero, 12));
+        v = _mm512_add_epi32(v, _mm512_alignr_epi32(v, zero, 8));
+        v = _mm512_add_epi32(v, _mm512_set1_epi32(current));
+        _mm512_storeu_si512((void *)values, v);
+        current = values[15];
+        values += 16;
+        j += 16;
+        continue;
+      }
+    }
+#endif
     c = packed[j];
     j += 1;
 
