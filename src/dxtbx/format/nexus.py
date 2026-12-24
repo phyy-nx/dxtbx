@@ -18,6 +18,7 @@ from scitbx.array_family import flex
 from scitbx.matrix import col, sqr
 
 import dxtbx.model
+from dxtbx import flumpy
 from dxtbx.model import (
     Beam,
     Crystal,
@@ -1429,6 +1430,17 @@ class DataFactory:
         else:
             data = self._datasets[d].accessor()
             self._cache = (self._datasets[d].file, data)
+
+        # exp48: uint16 images in whole-image bitshuffle/LZ4 chunks are
+        # decompressed straight from the raw chunk (same values as HDF5's
+        # uint16 -> int conversion)
+        direct = not os.environ.get("DXTBX_NO_DIRECT_CHUNK")
+        if direct and data.dtype == numpy.uint16:
+            from dxtbx.format import _bslz4_direct
+
+            raw = _bslz4_direct.read_image(data, i)
+            if raw is not None:
+                return flumpy.from_numpy(raw.astype(numpy.int32))
 
         N, height, width = self._datasets[d].shape
         data_as_flex = dataset_as_flex(

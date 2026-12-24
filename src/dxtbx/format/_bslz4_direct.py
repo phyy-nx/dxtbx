@@ -74,9 +74,10 @@ def _is_whole_image_bslz4(dataset) -> bool:
     return cache[key]
 
 
-def read_image(dataset, index: int) -> np.ndarray | None:
+def read_image(dataset, index: int, fresh: bool = False) -> np.ndarray | None:
     """Decompress image index of dataset into a reused buffer (valid until the
-    next call from this thread) or return None if not applicable."""
+    next call from this thread), or a new array if fresh, or return None if
+    not applicable."""
     fn = _decompress_function()
     if fn is None or not _is_whole_image_bslz4(dataset):
         return None
@@ -92,9 +93,12 @@ def read_image(dataset, index: int) -> np.ndarray | None:
     elem = dtype.itemsize
     if nbytes != shape[0] * shape[1] * elem or block_bytes % elem:
         return None
-    buf = getattr(_local, "buffer", None)
-    if buf is None or buf.shape != shape or buf.dtype != dtype:
-        buf = _local.buffer = np.empty(shape, dtype)
+    if fresh:
+        buf = np.empty(shape, dtype)
+    else:
+        buf = getattr(_local, "buffer", None)
+        if buf is None or buf.shape != shape or buf.dtype != dtype:
+            buf = _local.buffer = np.empty(shape, dtype)
     if fn(chunk[12:], buf.ctypes.data, nbytes // elem, elem, block_bytes // elem) < 0:
         return None
     return buf

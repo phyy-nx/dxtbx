@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import itertools
 import logging
+import os
 import pathlib
 from typing import Literal, Optional
 
@@ -575,6 +576,27 @@ def _dataset_as_flex(
     return data_flex
 
 
+def _read_uint32_vds_direct(data: h5py.Dataset, index: int) -> np.ndarray | None:
+    """exp48: image index of a virtual dataset with one source covering all of
+    it, stored one image per bitshuffle/LZ4 chunk, decompressed straight from
+    the raw chunk (dxtbx.format._bslz4_direct); None if not applicable."""
+    if os.environ.get("DXTBX_NO_DIRECT_CHUNK"):
+        return None
+    from dxtbx.format import _bslz4_direct
+
+    vsources = data.virtual_sources()
+    if len(vsources) != 1:
+        return None
+    source = vsources[0]
+    whole = ((0,) * data.ndim, tuple(n - 1 for n in data.shape))
+    if (
+        source.vspace.get_select_bounds() != whole
+        or source.src_space.get_select_bounds() != whole
+    ):
+        return None
+    return _bslz4_direct.read_image(data.file[source.dset_name], index, fresh=True)
+
+
 def get_raw_data(
     nxdata: nxmx.NXdata,
     nxdetector: nxmx.NXdetector,
@@ -610,8 +632,10 @@ def get_raw_data(
             source.file_name == "." and data.file[source.dset_name].dtype == np.uint32
         )
     if uint32_source:
-        sliced_outer = np.empty(data.shape[1:], dtype=np.uint32)
-        data.read_direct(sliced_outer, np.s_[index])
+        sliced_outer = _read_uint32_vds_direct(data, index)
+        if sliced_outer is None:
+            sliced_outer = np.empty(data.shape[1:], dtype=np.uint32)
+            data.read_direct(sliced_outer, np.s_[index])
         sliced_outer = sliced_outer.view(np.int32)
     else:
         sliced_outer = data[index]
