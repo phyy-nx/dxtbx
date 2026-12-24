@@ -589,10 +589,16 @@ def _read_uint32_vds_direct(data: h5py.Dataset, index: int) -> np.ndarray | None
         return None
     source = vsources[0]
     whole = ((0,) * data.ndim, tuple(n - 1 for n in data.shape))
-    if (
-        source.vspace.get_select_bounds() != whole
-        or source.src_space.get_select_bounds() != whole
-    ):
+
+    def covers_all(space):
+        if space.get_select_type() == h5py.h5s.SEL_ALL:
+            return tuple(space.shape) == tuple(data.shape)
+        try:
+            return space.get_select_bounds() == whole
+        except ValueError:
+            return False
+
+    if not (covers_all(source.vspace) and covers_all(source.src_space)):
         return None
     return _bslz4_direct.read_image(data.file[source.dset_name], index, fresh=True)
 
