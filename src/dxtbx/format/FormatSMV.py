@@ -68,6 +68,16 @@ class FormatSMV(Format):
     def _get_endianic_raw_data(self, size):
         big_endian = self._header_dictionary["BYTE_ORDER"] == "big_endian"
 
+        raw_data = self._read_uint16_as_int(
+            self._image_file,
+            self._header_size,
+            int(size[0] * size[1]),
+            byteswap=big_endian != is_big_endian(),
+        )
+        if raw_data is not None:
+            raw_data.reshape(flex.grid(size[1], size[0]))
+            return raw_data
+
         with self.open_file(self._image_file, "rb") as fh:
             fh.seek(self._header_size)
 

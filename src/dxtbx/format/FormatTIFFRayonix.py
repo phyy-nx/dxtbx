@@ -342,9 +342,13 @@ class FormatTIFFRayonix(FormatTIFF):
 
         assert len(self.get_detector()) == 1
         size = self.get_detector()[0].get_image_size()
-        f = FormatTIFF.open_file(self._image_file)
-        f.read(self._header_size)
-        raw_data = read_uint16(streambuf(f), int(size[0] * size[1])) - bias
+        raw_data = self._read_uint16_as_int(
+            self._image_file, self._header_size, int(size[0] * size[1]), subtract=bias
+        )
+        if raw_data is None:
+            f = FormatTIFF.open_file(self._image_file)
+            f.read(self._header_size)
+            raw_data = read_uint16(streambuf(f), int(size[0] * size[1])) - bias
         image_size = self.get_detector()[0].get_image_size()
         raw_data.reshape(flex.grid(image_size[1], image_size[0]))
 

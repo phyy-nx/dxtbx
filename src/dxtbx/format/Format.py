@@ -13,6 +13,7 @@ import bz2
 import functools
 import gzip
 import os
+import sys
 from collections.abc import Callable
 from io import IOBase
 from typing import TYPE_CHECKING, ClassVar
@@ -538,6 +539,33 @@ class Format:
     # Helper functions for dealing with compressed images.             #
     #                                                                  #
     ####################################################################
+
+    @staticmethod
+    def _read_uint16_as_int(filename, offset, count, byteswap=False, subtract=0):
+        """exp48: read count uint16 values at offset of an uncompressed file
+        straight into a flex.int (numpy), minus subtract, or return None for
+        compressed files or short reads so that the caller uses its streambuf
+        reader. Reading through the file cache and a streambuf costs ~5x more."""
+        filename = os.fspath(filename)
+        if not isinstance(filename, str) or filename.endswith((".bz2", ".gz")):
+            return None
+        import numpy as np
+
+        from dxtbx import flumpy
+
+        big = byteswap != (sys.byteorder == "big")
+        try:
+            data = np.fromfile(
+                filename, dtype=">u2" if big else "<u2", count=count, offset=offset
+            )
+        except (OSError, ValueError):
+            return None
+        if data.size != count:
+            return None
+        data = data.astype(np.int32)
+        if subtract:
+            data -= subtract
+        return flumpy.from_numpy(data)
 
     @classmethod
     def open_file(cls, filename: str | bytes | os.PathLike, mode="rb"):
