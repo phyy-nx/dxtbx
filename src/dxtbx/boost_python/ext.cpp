@@ -245,8 +245,49 @@ namespace dxtbx { namespace boost_python {
     return z;
   }
 
+  /**
+   * exp48: a C-contiguous uint16 buffer (ny * nx) as a new flex.int image in
+   * one pass; if remap_top2, 65535 -> -1 and 65534 -> -2 (the masked-pixel
+   * values of 16-bit Eiger images). The GIL is released for the loop.
+   */
+  scitbx::af::flex_int uint16_as_flex_int(boost::python::object src,
+                                          std::size_t ny,
+                                          std::size_t nx,
+                                          bool remap_top2) {
+    Py_buffer view;
+    if (PyObject_GetBuffer(src.ptr(), &view, PyBUF_C_CONTIGUOUS) != 0) {
+      boost::python::throw_error_already_set();
+    }
+    const std::size_t n = ny * nx;
+    if ((std::size_t)view.len != n * sizeof(std::uint16_t)) {
+      PyBuffer_Release(&view);
+      throw DXTBX_ERROR("uint16_as_flex_int: buffer size does not match shape");
+    }
+    scitbx::af::flex_int out(scitbx::af::flex_grid<>(ny, nx),
+                             scitbx::af::init_functor_null<int>());
+    const std::uint16_t *s = static_cast<const std::uint16_t *>(view.buf);
+    int *d = out.begin();
+    Py_BEGIN_ALLOW_THREADS;
+    if (remap_top2) {
+      for (std::size_t i = 0; i < n; ++i) {
+        int v = s[i];
+        d[i] = v >= 65534 ? v - 65536 : v;
+      }
+    } else {
+      for (std::size_t i = 0; i < n; ++i) {
+        d[i] = s[i];
+      }
+    }
+    Py_END_ALLOW_THREADS;
+    PyBuffer_Release(&view);
+    return out;
+  }
+
   void init_module() {
     using namespace boost::python;
+    def("uint16_as_flex_int",
+        uint16_as_flex_int,
+        (arg("buffer"), arg("ny"), arg("nx"), arg("remap_top2")));
     def("read_uint8", read_uint8, (arg("file"), arg("count")));
     def("read_uint16", read_uint16, (arg("file"), arg("count")));
     def("read_uint32", read_uint32, (arg("file"), arg("count")));

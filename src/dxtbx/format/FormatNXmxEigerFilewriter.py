@@ -10,7 +10,7 @@ import nxmx
 
 from scitbx.array_family import flex
 
-from dxtbx import flumpy
+import dxtbx.ext
 from dxtbx.format.FormatNXmx import FormatNXmx
 from dxtbx.nexus import _dataset_as_flex, get_detector_module_slices
 
@@ -111,7 +111,9 @@ class FormatNXmxEigerFilewriter(FormatNXmx):
             nxdata, nxdetector, index, bit_depth, self._data_file_sizes
         )
 
-        if bit_depth:
+        remapped = isinstance(raw_data, _TopRemapped)
+        raw_data = tuple(raw_data)
+        if bit_depth and not remapped:
             # if 32 bit then it is a signed int, I think if 8, 16 then it is
             # unsigned with the highest two values assigned as masking values
             if bit_depth == 32:
@@ -177,6 +179,10 @@ def get_raw_data(
     return tuple(all_data)
 
 
+class _TopRemapped(tuple):
+    """exp48: image modules whose top two values are already mapped to -1/-2"""
+
+
 def _read_whole_image_fast(data, index, nxdetector, bit_depth):
     """exp48: single-module uint16 images in whole-image bitshuffle/LZ4 chunks:
     decompress directly (dxtbx.format._bslz4_direct) and convert to int32 with
@@ -196,8 +202,9 @@ def _read_whole_image_fast(data, index, nxdetector, bit_depth):
     raw = _bslz4_direct.read_image(data, index)
     if raw is None:
         return None
-    out = raw.astype(np.int32)
+    # one pass in C++; for 16 bit, top - 1 -> -1 and top - 2 -> -2 (as the
+    # caller would do afterwards)
+    out = dxtbx.ext.uint16_as_flex_int(raw, shape[0], shape[1], bit_depth == 16)
     if bit_depth == 16:
-        # top - 1 -> -1, top - 2 -> -2 (as get_raw_data below and the caller)
-        np.subtract(out, 65536, out=out, where=raw >= 65534)
-    return (flumpy.from_numpy(out),)
+        return _TopRemapped((out,))
+    return (out,)

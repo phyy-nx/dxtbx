@@ -1440,7 +1440,9 @@ class DataFactory:
 
             raw = _bslz4_direct.read_image(data, i)
             if raw is not None:
-                return flumpy.from_numpy(raw.astype(numpy.int32))
+                import dxtbx.ext
+
+                return dxtbx.ext.uint16_as_flex_int(raw, *raw.shape, False)
 
         N, height, width = self._datasets[d].shape
         data_as_flex = dataset_as_flex(
