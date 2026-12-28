@@ -160,18 +160,43 @@ namespace dxtbx { namespace boost_python {
     return result;
   }
 
+  /** exp48: releases the GIL for its lifetime; restores it on unwinding too */
+  struct ScopedGILRelease {
+    PyThreadState *state;
+    ScopedGILRelease() : state(PyEval_SaveThread()) {}
+    ~ScopedGILRelease() {
+      PyEval_RestoreThread(state);
+    }
+  };
+
   scitbx::af::flex_int uncompress(const boost::python::object &packed,
                                   const int &slow,
                                   const int &fast) {
-    std::string strpacked = boost::python::extract<std::string>(packed);
-    std::size_t sz_buffer = strpacked.size();
-
     scitbx::af::flex_int z((scitbx::af::flex_grid<>(slow, fast)),
                            scitbx::af::init_functor_null<int>());
     int *begin = z.begin();
+    unsigned int nn;
 
-    unsigned int nn = dxtbx::boost_python::cbf_decompress(
-      strpacked.c_str(), sz_buffer, begin, slow * fast);
+    // exp48: read a bytes-like object in place, and release the GIL while
+    // decompressing, so images can be decoded on several threads at once
+    Py_buffer view;
+    if (PyObject_GetBuffer(packed.ptr(), &view, PyBUF_C_CONTIGUOUS) == 0) {
+      const char *data = static_cast<const char *>(view.buf);
+      std::size_t sz_buffer = view.len;
+      try {
+        ScopedGILRelease nogil;
+        nn = dxtbx::boost_python::cbf_decompress(data, sz_buffer, begin, slow * fast);
+      } catch (...) {
+        PyBuffer_Release(&view);
+        throw;
+      }
+      PyBuffer_Release(&view);
+    } else {
+      PyErr_Clear();
+      std::string strpacked = boost::python::extract<std::string>(packed);
+      nn = dxtbx::boost_python::cbf_decompress(
+        strpacked.c_str(), strpacked.size(), begin, slow * fast);
+    }
 
     DXTBX_ASSERT(nn == (slow * fast));
 
