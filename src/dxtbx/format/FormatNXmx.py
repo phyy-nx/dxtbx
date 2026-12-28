@@ -160,10 +160,20 @@ class FormatNXmx(FormatNexus):
     def get_static_mask(self, index=None, goniometer=None):
         return self._static_mask
 
+    def _raw_data_groups(self):
+        """The NXdata and NXdetector of the cached file, built once per file
+        handle rather than walking the NeXus tree on every image"""
+        fh = self._cached_file_handle
+        cached = getattr(self, "_raw_data_groups_cache", None)
+        if cached is None or cached[0] is not fh:
+            nxmx_obj = self._get_nxmx(fh)
+            nxdata = nxmx_obj.entries[0].data[0]
+            nxdetector = nxmx_obj.entries[0].instruments[0].detectors[0]
+            cached = self._raw_data_groups_cache = (fh, nxdata, nxdetector)
+        return cached[1], cached[2]
+
     def get_raw_data(self, index):
-        nxmx_obj = self._get_nxmx(self._cached_file_handle)
-        nxdata = nxmx_obj.entries[0].data[0]
-        nxdetector = nxmx_obj.entries[0].instruments[0].detectors[0]
+        nxdata, nxdetector = self._raw_data_groups()
         raw_data = dxtbx.nexus.get_raw_data(
             nxdata, nxdetector, index, bit_depth=self._bit_depth_readout
         )
