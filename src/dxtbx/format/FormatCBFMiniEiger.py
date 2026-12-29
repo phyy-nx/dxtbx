@@ -2,14 +2,12 @@
 
 from __future__ import annotations
 
-import binascii
 import os
 import sys
 
 from cctbx.eltbx import attenuation_coefficient
 from iotbx.detectors.eiger_minicbf import EigerCBFImage
 
-from dxtbx.ext import uncompress
 from dxtbx.format.FormatCBFMini import FormatCBFMini
 from dxtbx.format.FormatCBFMiniPilatusHelpers import get_pilatus_timestamp
 from dxtbx.format.FormatPilatusHelpers import determine_eiger_mask
@@ -151,31 +149,6 @@ class FormatCBFMiniEiger(FormatCBFMini):
         return self._scan_factory.single_file(
             self._image_file, exposure_time, osc_start, osc_range, timestamp
         )
-
-    def _read_cbf_image(self):
-        start_tag = binascii.unhexlify("0c1a04d5")
-
-        with self.open_file(self._image_file, "rb") as fh:
-            data = fh.read()
-        data_offset = data.find(start_tag) + 4
-        cbf_header = self._parse_cbf_header(
-            data[: data_offset - 4].decode("ascii", "ignore")
-        )
-
-        pixel_values = uncompress(
-            packed=data[data_offset : data_offset + cbf_header["size"]],
-            fast=cbf_header["fast"],
-            slow=cbf_header["slow"],
-        )
-
-        return pixel_values
-
-    def get_raw_data(self):
-        if self._raw_data is None:
-            data = self._read_cbf_image()
-            self._raw_data = data
-
-        return self._raw_data
 
     def detectorbase_start(self):
         self.detectorbase = EigerCBFImage(self._image_file)

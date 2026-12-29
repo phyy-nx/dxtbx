@@ -11,6 +11,7 @@ import nxmx
 from scitbx.array_family import flex
 
 import dxtbx.ext
+from dxtbx import flumpy
 from dxtbx.format.FormatNXmx import FormatNXmx
 from dxtbx.nexus import _dataset_as_flex, get_detector_module_slices
 
@@ -204,7 +205,13 @@ def _read_whole_image_fast(data, index, nxdetector, bit_depth):
         return None
     # one pass in C++; for 16 bit, top - 1 -> -1 and top - 2 -> -2 (as the
     # caller would do afterwards)
-    out = dxtbx.ext.uint16_as_flex_int(raw, shape[0], shape[1], bit_depth == 16)
+    out = dxtbx.ext.uint16_as_flex_int(
+        raw,
+        shape[0],
+        shape[1],
+        bit_depth == 16,
+        out=flumpy.from_numpy(_bslz4_direct.pooled_empty(shape, np.int32)),
+    )
     if bit_depth == 16:
         return _TopRemapped((out,))
     return (out,)

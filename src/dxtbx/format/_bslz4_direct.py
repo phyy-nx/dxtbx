@@ -27,6 +27,11 @@ _local = threading.local()
 _pool = ArrayPool(int(os.environ.get("DXTBX_BSLZ4_POOL", 64)))
 
 
+def pooled_empty(shape, dtype) -> np.ndarray:
+    """An array from the pool of read_image(fresh=True), for a converted image"""
+    return _pool.empty(shape, dtype)
+
+
 def release_pool() -> None:
     """Free the arrays of read_image(fresh=True) that are not in use"""
     _pool.clear()

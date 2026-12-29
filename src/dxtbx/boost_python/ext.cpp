@@ -171,9 +171,18 @@ namespace dxtbx { namespace boost_python {
 
   scitbx::af::flex_int uncompress(const boost::python::object &packed,
                                   const int &slow,
-                                  const int &fast) {
-    scitbx::af::flex_int z((scitbx::af::flex_grid<>(slow, fast)),
-                           scitbx::af::init_functor_null<int>());
+                                  const int &fast,
+                                  boost::python::object out) {
+    // Decompress into out (a slow x fast flex.int) if given, else into a new
+    // array
+    scitbx::af::flex_int z;
+    if (out.is_none()) {
+      z = scitbx::af::flex_int((scitbx::af::flex_grid<>(slow, fast)),
+                               scitbx::af::init_functor_null<int>());
+    } else {
+      z = boost::python::extract<scitbx::af::flex_int>(out)();
+      DXTBX_ASSERT(z.accessor().all().all_eq(scitbx::af::flex_grid<>(slow, fast).all()));
+    }
     int *begin = z.begin();
     unsigned int nn;
 
@@ -278,7 +287,8 @@ namespace dxtbx { namespace boost_python {
   scitbx::af::flex_int uint16_as_flex_int(boost::python::object src,
                                           std::size_t ny,
                                           std::size_t nx,
-                                          bool remap_top2) {
+                                          bool remap_top2,
+                                          boost::python::object out_obj) {
     Py_buffer view;
     if (PyObject_GetBuffer(src.ptr(), &view, PyBUF_C_CONTIGUOUS) != 0) {
       boost::python::throw_error_already_set();
@@ -288,8 +298,18 @@ namespace dxtbx { namespace boost_python {
       PyBuffer_Release(&view);
       throw DXTBX_ERROR("uint16_as_flex_int: buffer size does not match shape");
     }
-    scitbx::af::flex_int out(scitbx::af::flex_grid<>(ny, nx),
-                             scitbx::af::init_functor_null<int>());
+    // into out_obj (an ny x nx flex.int) if given, else into a new array
+    scitbx::af::flex_int out;
+    if (out_obj.is_none()) {
+      out = scitbx::af::flex_int(scitbx::af::flex_grid<>(ny, nx),
+                                 scitbx::af::init_functor_null<int>());
+    } else {
+      out = boost::python::extract<scitbx::af::flex_int>(out_obj)();
+      if (!out.accessor().all().all_eq(scitbx::af::flex_grid<>(ny, nx).all())) {
+        PyBuffer_Release(&view);
+        throw DXTBX_ERROR("uint16_as_flex_int: out does not match shape");
+      }
+    }
     const std::uint16_t *s = static_cast<const std::uint16_t *>(view.buf);
     int *d = out.begin();
     Py_BEGIN_ALLOW_THREADS;
@@ -312,7 +332,11 @@ namespace dxtbx { namespace boost_python {
     using namespace boost::python;
     def("uint16_as_flex_int",
         uint16_as_flex_int,
-        (arg("buffer"), arg("ny"), arg("nx"), arg("remap_top2")));
+        (arg("buffer"),
+         arg("ny"),
+         arg("nx"),
+         arg("remap_top2"),
+         arg("out") = boost::python::object()));
     def("read_uint8", read_uint8, (arg("file"), arg("count")));
     def("read_uint16", read_uint16, (arg("file"), arg("count")));
     def("read_uint32", read_uint32, (arg("file"), arg("count")));
@@ -322,7 +346,9 @@ namespace dxtbx { namespace boost_python {
     def("read_int32", read_int32, (arg("file"), arg("count")));
     def("read_float32", read_float32, (arg("file"), arg("count")));
     def("is_big_endian", is_big_endian);
-    def("uncompress", &uncompress, (arg_("packed"), arg_("slow"), arg_("fast")));
+    def("uncompress",
+        &uncompress,
+        (arg_("packed"), arg_("slow"), arg_("fast"), arg_("out") = boost::python::object()));
     def("compress", &compress);
     def("radial_average",
         &radial_average,

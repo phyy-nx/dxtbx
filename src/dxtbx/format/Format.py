@@ -545,6 +545,18 @@ class Format:
     ####################################################################
 
     @staticmethod
+    def _uncompress_pooled(packed, slow, fast):
+        """The CBF byte-offset compressed packed (bytes-like) of slow x fast
+        pixels as a flex.int, in a reused array (see ArrayPool)"""
+        import numpy as np
+
+        from dxtbx import flumpy
+        from dxtbx.ext import uncompress
+
+        out = flumpy.from_numpy(_read_pool.empty((slow, fast), np.int32))
+        return uncompress(packed=packed, slow=slow, fast=fast, out=out)
+
+    @staticmethod
     def _read_uint16_as_int(filename, offset, count, byteswap=False, subtract=0):
         """exp48: read count uint16 values at offset of an uncompressed file
         straight into a flex.int (numpy), minus subtract, or return None for
