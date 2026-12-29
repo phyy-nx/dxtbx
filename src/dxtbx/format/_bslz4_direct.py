@@ -18,8 +18,20 @@ import threading
 
 import numpy as np
 
+from dxtbx.util.array_pool import ArrayPool
+
 BSHUF_FILTER_ID = 32008
 _local = threading.local()
+
+# The arrays of read_image(fresh=True)
+_pool = ArrayPool(int(os.environ.get("DXTBX_BSLZ4_POOL", 64)))
+
+
+def release_pool() -> None:
+    """Free the arrays of read_image(fresh=True) that are not in use"""
+    _pool.clear()
+
+
 _lib = None
 _lib_failed = False
 
@@ -76,8 +88,8 @@ def _is_whole_image_bslz4(dataset) -> bool:
 
 def read_image(dataset, index: int, fresh: bool = False) -> np.ndarray | None:
     """Decompress image index of dataset into a reused buffer (valid until the
-    next call from this thread), or a new array if fresh, or return None if
-    not applicable."""
+    next call from this thread), or an array no one else refers to if fresh,
+    or return None if not applicable."""
     fn = _decompress_function()
     if fn is None or not _is_whole_image_bslz4(dataset):
         return None
@@ -94,7 +106,7 @@ def read_image(dataset, index: int, fresh: bool = False) -> np.ndarray | None:
     if nbytes != shape[0] * shape[1] * elem or block_bytes % elem:
         return None
     if fresh:
-        buf = np.empty(shape, dtype)
+        buf = _pool.empty(shape, dtype)
     else:
         buf = getattr(_local, "buffer", None)
         if buf is None or buf.shape != shape or buf.dtype != dtype:

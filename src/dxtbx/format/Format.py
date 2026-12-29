@@ -29,11 +29,15 @@ from dxtbx.model.goniometer import GoniometerFactory
 from dxtbx.model.scan import ScanFactory
 from dxtbx.sequence_filenames import template_regex
 from dxtbx.util import get_url_scheme
+from dxtbx.util.array_pool import ArrayPool
 
 if TYPE_CHECKING:
     from dxtbx.masking import GoniometerShadowMasker
 
 _cache_controller = dxtbx.filecache_controller.simple_controller()
+
+# The arrays of Format._read_uint16_as_int
+_read_pool = ArrayPool()
 
 
 def abstract(cls):
@@ -554,15 +558,19 @@ class Format:
         from dxtbx import flumpy
 
         big = byteswap != (sys.byteorder == "big")
+        # (reused arrays: new ones of an image cost page faults; see ArrayPool)
+        raw = _read_pool.empty((count,), ">u2" if big else "<u2")
         try:
-            data = np.fromfile(
-                filename, dtype=">u2" if big else "<u2", count=count, offset=offset
-            )
+            with open(filename, "rb") as f:
+                f.seek(offset)
+                nread = f.readinto(raw)
         except (OSError, ValueError):
             return None
-        if data.size != count:
+        if nread != raw.nbytes:
             return None
-        data = data.astype(np.int32)
+        data = _read_pool.empty((count,), np.int32)
+        np.copyto(data, raw, casting="unsafe")
+        del raw
         if subtract:
             data -= subtract
         return flumpy.from_numpy(data)
