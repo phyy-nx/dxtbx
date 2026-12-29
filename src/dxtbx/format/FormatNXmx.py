@@ -8,6 +8,7 @@ import nxmx
 import scitbx.array_family.flex as flex
 
 import dxtbx.nexus
+from dxtbx import flumpy
 from dxtbx.format.FormatNexus import FormatNexus
 
 
@@ -185,8 +186,9 @@ class FormatNXmx(FormatNexus):
             else:
                 top = 2**self._bit_depth_readout
             for data in raw_data:
-                # Usually no pixel is at the top of the range
-                if flex.max(data) >= top - 2:
+                # Usually no pixel is at the top of the range. (numpy's max
+                # releases the GIL, so threads can read images in parallel)
+                if flumpy.to_numpy(data).max() >= top - 2:
                     d1d = data.as_1d()
                     d1d.set_selected(d1d == top - 1, -1)
                     d1d.set_selected(d1d == top - 2, -2)
