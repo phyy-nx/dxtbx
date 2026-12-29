@@ -188,8 +188,10 @@ namespace dxtbx { namespace masking {
       Image<bool> mask;
       for (std::size_t i = 0; i < detector.size(); i++) {
         vec2<std::size_t> image_size = detector[i].get_image_size();
+        // (not initialized: the overload below fills every pixel)
         mask.push_back(ImageTile<bool>(scitbx::af::versa<bool, scitbx::af::c_grid<2> >(
-          scitbx::af::c_grid<2>(image_size[1], image_size[0]))));
+          scitbx::af::c_grid<2>(image_size[1], image_size[0]),
+          scitbx::af::init_functor_null<bool>())));
       }
       get_mask(detector, scan_angle, mask);
       return mask;
