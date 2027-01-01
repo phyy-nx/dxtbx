@@ -5,6 +5,7 @@
 #include <scitbx/constants.h>
 #include <scitbx/vec2.h>
 #include <boost_adaptbx/python_streambuf.h>
+#include <algorithm>
 #include <cstdint>
 #include <cctype>
 #include <fstream>
@@ -33,9 +34,8 @@ namespace dxtbx { namespace boost_python {
 
     is.read((char *)&data[0], count * sizeof(unsigned char));
 
-    for (size_t j = 0; j < count; j++) {
-      result.push_back((int)data[j]);
-    }
+    result.resize(count);
+    std::copy(data.begin(), data.end(), result.begin());
 
     return result;
   }
@@ -49,9 +49,8 @@ namespace dxtbx { namespace boost_python {
 
     is.read((char *)&data[0], count * sizeof(unsigned short));
 
-    for (size_t j = 0; j < count; j++) {
-      result.push_back((int)data[j]);
-    }
+    result.resize(count);
+    std::copy(data.begin(), data.end(), result.begin());
 
     return result;
   }
@@ -65,9 +64,8 @@ namespace dxtbx { namespace boost_python {
 
     is.read((char *)&data[0], count * sizeof(unsigned int));
 
-    for (size_t j = 0; j < count; j++) {
-      result.push_back(data[j]);
-    }
+    result.resize(count);
+    std::copy(data.begin(), data.end(), result.begin());
 
     return result;
   }
@@ -88,9 +86,8 @@ namespace dxtbx { namespace boost_python {
       data[j] = x >> 8 | x << 8;
     }
 
-    for (size_t j = 0; j < count; j++) {
-      result.push_back((int)data[j]);
-    }
+    result.resize(count);
+    std::copy(data.begin(), data.end(), result.begin());
 
     return result;
   }
@@ -112,9 +109,8 @@ namespace dxtbx { namespace boost_python {
       data[j] = (x << 24) | (x << 8 & 0xff0000) | (x >> 8 & 0xff00) | (x >> 24);
     }
 
-    for (size_t j = 0; j < count; j++) {
-      result.push_back(data[j]);
-    }
+    result.resize(count);
+    std::copy(data.begin(), data.end(), result.begin());
 
     return result;
   }
@@ -128,9 +124,8 @@ namespace dxtbx { namespace boost_python {
 
     is.read((char *)&data[0], count * sizeof(short));
 
-    for (size_t j = 0; j < count; j++) {
-      result.push_back((int)data[j]);
-    }
+    result.resize(count);
+    std::copy(data.begin(), data.end(), result.begin());
 
     return result;
   }
@@ -144,9 +139,8 @@ namespace dxtbx { namespace boost_python {
 
     is.read((char *)&data[0], count * sizeof(int));
 
-    for (size_t j = 0; j < count; j++) {
-      result.push_back((int)data[j]);
-    }
+    result.resize(count);
+    std::copy(data.begin(), data.end(), result.begin());
 
     return result;
   }
@@ -160,25 +154,58 @@ namespace dxtbx { namespace boost_python {
 
     is.read((char *)&data[0], count * sizeof(float));
 
-    for (size_t j = 0; j < count; j++) {
-      result.push_back((double)data[j]);
-    }
+    result.resize(count);
+    std::copy(data.begin(), data.end(), result.begin());
 
     return result;
   }
 
+  /** exp48: releases the GIL for its lifetime; restores it on unwinding too */
+  struct ScopedGILRelease {
+    PyThreadState *state;
+    ScopedGILRelease() : state(PyEval_SaveThread()) {}
+    ~ScopedGILRelease() {
+      PyEval_RestoreThread(state);
+    }
+  };
+
   scitbx::af::flex_int uncompress(const boost::python::object &packed,
                                   const int &slow,
-                                  const int &fast) {
-    std::string strpacked = boost::python::extract<std::string>(packed);
-    std::size_t sz_buffer = strpacked.size();
-
-    scitbx::af::flex_int z((scitbx::af::flex_grid<>(slow, fast)),
-                           scitbx::af::init_functor_null<int>());
+                                  const int &fast,
+                                  boost::python::object out) {
+    // Decompress into out (a slow x fast flex.int) if given, else into a new
+    // array
+    scitbx::af::flex_int z;
+    if (out.is_none()) {
+      z = scitbx::af::flex_int((scitbx::af::flex_grid<>(slow, fast)),
+                               scitbx::af::init_functor_null<int>());
+    } else {
+      z = boost::python::extract<scitbx::af::flex_int>(out)();
+      DXTBX_ASSERT(z.accessor().all().all_eq(scitbx::af::flex_grid<>(slow, fast).all()));
+    }
     int *begin = z.begin();
+    unsigned int nn;
 
-    unsigned int nn = dxtbx::boost_python::cbf_decompress(
-      strpacked.c_str(), sz_buffer, begin, slow * fast);
+    // exp48: read a bytes-like object in place, and release the GIL while
+    // decompressing, so images can be decoded on several threads at once
+    Py_buffer view;
+    if (PyObject_GetBuffer(packed.ptr(), &view, PyBUF_C_CONTIGUOUS) == 0) {
+      const char *data = static_cast<const char *>(view.buf);
+      std::size_t sz_buffer = view.len;
+      try {
+        ScopedGILRelease nogil;
+        nn = dxtbx::boost_python::cbf_decompress(data, sz_buffer, begin, slow * fast);
+      } catch (...) {
+        PyBuffer_Release(&view);
+        throw;
+      }
+      PyBuffer_Release(&view);
+    } else {
+      PyErr_Clear();
+      std::string strpacked = boost::python::extract<std::string>(packed);
+      nn = dxtbx::boost_python::cbf_decompress(
+        strpacked.c_str(), strpacked.size(), begin, slow * fast);
+    }
 
     DXTBX_ASSERT(nn == (slow * fast));
 
@@ -252,8 +279,64 @@ namespace dxtbx { namespace boost_python {
     return z;
   }
 
+  /**
+   * exp48: a C-contiguous uint16 buffer (ny * nx) as a new flex.int image in
+   * one pass; if remap_top2, 65535 -> -1 and 65534 -> -2 (the masked-pixel
+   * values of 16-bit Eiger images). The GIL is released for the loop.
+   */
+  scitbx::af::flex_int uint16_as_flex_int(boost::python::object src,
+                                          std::size_t ny,
+                                          std::size_t nx,
+                                          bool remap_top2,
+                                          boost::python::object out_obj) {
+    Py_buffer view;
+    if (PyObject_GetBuffer(src.ptr(), &view, PyBUF_C_CONTIGUOUS) != 0) {
+      boost::python::throw_error_already_set();
+    }
+    const std::size_t n = ny * nx;
+    if ((std::size_t)view.len != n * sizeof(std::uint16_t)) {
+      PyBuffer_Release(&view);
+      throw DXTBX_ERROR("uint16_as_flex_int: buffer size does not match shape");
+    }
+    // into out_obj (an ny x nx flex.int) if given, else into a new array
+    scitbx::af::flex_int out;
+    if (out_obj.is_none()) {
+      out = scitbx::af::flex_int(scitbx::af::flex_grid<>(ny, nx),
+                                 scitbx::af::init_functor_null<int>());
+    } else {
+      out = boost::python::extract<scitbx::af::flex_int>(out_obj)();
+      if (!out.accessor().all().all_eq(scitbx::af::flex_grid<>(ny, nx).all())) {
+        PyBuffer_Release(&view);
+        throw DXTBX_ERROR("uint16_as_flex_int: out does not match shape");
+      }
+    }
+    const std::uint16_t *s = static_cast<const std::uint16_t *>(view.buf);
+    int *d = out.begin();
+    Py_BEGIN_ALLOW_THREADS;
+    if (remap_top2) {
+      for (std::size_t i = 0; i < n; ++i) {
+        int v = s[i];
+        d[i] = v >= 65534 ? v - 65536 : v;
+      }
+    } else {
+      for (std::size_t i = 0; i < n; ++i) {
+        d[i] = s[i];
+      }
+    }
+    Py_END_ALLOW_THREADS;
+    PyBuffer_Release(&view);
+    return out;
+  }
+
   void init_module() {
     using namespace boost::python;
+    def("uint16_as_flex_int",
+        uint16_as_flex_int,
+        (arg("buffer"),
+         arg("ny"),
+         arg("nx"),
+         arg("remap_top2"),
+         arg("out") = boost::python::object()));
     def("read_uint8", read_uint8, (arg("file"), arg("count")));
     def("read_uint16", read_uint16, (arg("file"), arg("count")));
     def("read_uint32", read_uint32, (arg("file"), arg("count")));
@@ -263,7 +346,9 @@ namespace dxtbx { namespace boost_python {
     def("read_int32", read_int32, (arg("file"), arg("count")));
     def("read_float32", read_float32, (arg("file"), arg("count")));
     def("is_big_endian", is_big_endian);
-    def("uncompress", &uncompress, (arg_("packed"), arg_("slow"), arg_("fast")));
+    def("uncompress",
+        &uncompress,
+        (arg_("packed"), arg_("slow"), arg_("fast"), arg_("out") = boost::python::object()));
     def("compress", &compress);
     def("radial_average",
         &radial_average,

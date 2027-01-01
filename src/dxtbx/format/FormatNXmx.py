@@ -8,6 +8,7 @@ import nxmx
 import scitbx.array_family.flex as flex
 
 import dxtbx.nexus
+from dxtbx import flumpy
 from dxtbx.format.FormatNexus import FormatNexus
 
 
@@ -160,10 +161,20 @@ class FormatNXmx(FormatNexus):
     def get_static_mask(self, index=None, goniometer=None):
         return self._static_mask
 
+    def _raw_data_groups(self):
+        """The NXdata and NXdetector of the cached file, built once per file
+        handle rather than walking the NeXus tree on every image"""
+        fh = self._cached_file_handle
+        cached = getattr(self, "_raw_data_groups_cache", None)
+        if cached is None or cached[0] is not fh:
+            nxmx_obj = self._get_nxmx(fh)
+            nxdata = nxmx_obj.entries[0].data[0]
+            nxdetector = nxmx_obj.entries[0].instruments[0].detectors[0]
+            cached = self._raw_data_groups_cache = (fh, nxdata, nxdetector)
+        return cached[1], cached[2]
+
     def get_raw_data(self, index):
-        nxmx_obj = self._get_nxmx(self._cached_file_handle)
-        nxdata = nxmx_obj.entries[0].data[0]
-        nxdetector = nxmx_obj.entries[0].instruments[0].detectors[0]
+        nxdata, nxdetector = self._raw_data_groups()
         raw_data = dxtbx.nexus.get_raw_data(
             nxdata, nxdetector, index, bit_depth=self._bit_depth_readout
         )
@@ -175,7 +186,10 @@ class FormatNXmx(FormatNexus):
             else:
                 top = 2**self._bit_depth_readout
             for data in raw_data:
-                d1d = data.as_1d()
-                d1d.set_selected(d1d == top - 1, -1)
-                d1d.set_selected(d1d == top - 2, -2)
+                # Usually no pixel is at the top of the range. (numpy's max
+                # releases the GIL, so threads can read images in parallel)
+                if flumpy.to_numpy(data).max() >= top - 2:
+                    d1d = data.as_1d()
+                    d1d.set_selected(d1d == top - 1, -1)
+                    d1d.set_selected(d1d == top - 2, -2)
         return raw_data

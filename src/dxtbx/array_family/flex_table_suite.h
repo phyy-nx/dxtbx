@@ -6,6 +6,8 @@
 #include <iostream>
 #include <sstream>
 #include <set>
+#include <vector>
+#include <scitbx/omp_fork_guard.h>
 #include <boost/python.hpp>
 #include <boost/python/def.hpp>
 #include <boost/python/slice.hpp>
@@ -203,6 +205,41 @@ namespace dxtbx { namespace af { namespace flex_table_suite {
     void operator()(const U &other_column) {
       U result_column = result[key];
       DXTBX_ASSERT(result_column.size() == index.size());
+      for (std::size_t i = 0; i < index.size(); ++i) {
+        result_column[i] = other_column[index[i]];
+      }
+    }
+  };
+
+  /**
+   * exp48: create an output column of the same type as the input column.
+   */
+  template <typename T>
+  struct create_column_visitor : public boost::static_visitor<void> {
+    T &result;
+    typename T::key_type key;
+    create_column_visitor(T &result_, typename T::key_type key_)
+        : result(result_), key(key_) {}
+    template <typename U>
+    void operator()(const U &) {
+      U result_column = result[key];
+    }
+  };
+
+  /**
+   * exp48: copy the selected rows of the input column into an existing
+   * output column held in a variant (no table access).
+   */
+  template <typename V>
+  struct copy_column_from_indices_visitor : public boost::static_visitor<void> {
+    V &out;
+    scitbx::af::const_ref<std::size_t> index;
+    copy_column_from_indices_visitor(V &out_, scitbx::af::const_ref<std::size_t> index_)
+        : out(out_), index(index_) {}
+    template <typename U>
+    void operator()(const U &other_column) {
+      // sizes match by construction; nothing here may throw (OpenMP region)
+      U &result_column = boost::get<U>(out);
       for (std::size_t i = 0; i < index.size(); ++i) {
         result_column[i] = other_column[index[i]];
       }
@@ -692,6 +729,33 @@ namespace dxtbx { namespace af { namespace flex_table_suite {
 
     // Get the indices from the table
     T result(index.size());
+    std::size_t ncols = std::distance(self.begin(), self.end());
+#if defined(_OPENMP)
+    if (ncols > 1 && index.size() * ncols > 2000000 && scitbx::omp_fork_safe()) {
+      // exp48: create the output columns first (not thread safe), then copy
+      // the columns in parallel; each thread touches only its own columns.
+      for (typename T::const_iterator it = self.begin(); it != self.end(); ++it) {
+        create_column_visitor<T> visitor(result, it->first);
+        it->second.apply_visitor(visitor);
+      }
+      std::vector<const typename T::mapped_type *> in;
+      std::vector<typename T::mapped_type *> out;
+      typename T::iterator ot = result.begin();
+      for (typename T::const_iterator it = self.begin(); it != self.end(); ++it, ++ot) {
+        DXTBX_ASSERT(ot != result.end() && ot->first == it->first);
+        in.push_back(&it->second);
+        out.push_back(&ot->second);
+      }
+      long n = (long)in.size();
+#pragma omp parallel for schedule(dynamic, 1)
+      for (long c = 0; c < n; ++c) {
+        copy_column_from_indices_visitor<typename T::mapped_type> visitor(*out[c],
+                                                                          index);
+        in[c]->apply_visitor(visitor);
+      }
+      return result;
+    }
+#endif
     for (typename T::const_iterator it = self.begin(); it != self.end(); ++it) {
       copy_from_indices_visitor<T> visitor(result, it->first, index);
       it->second.apply_visitor(visitor);

@@ -8,7 +8,6 @@ import sys
 
 from cctbx.eltbx import attenuation_coefficient
 
-from dxtbx.ext import uncompress
 from dxtbx.format.FormatCBFFull import FormatCBFFull
 from dxtbx.format.FormatPilatusHelpers import determine_pilatus_mask
 from dxtbx.format.FormatPilatusHelpers import get_vendortype as gv
@@ -111,10 +110,10 @@ class FormatCBFFullPilatus(FormatCBFFull):
             data[: data_offset - 4].decode("ascii", "ignore")
         )
 
-        pixel_values = uncompress(
-            packed=data[data_offset : data_offset + cbf_header["size"]],
-            fast=cbf_header["fast"],
-            slow=cbf_header["slow"],
+        pixel_values = self._uncompress_pooled(
+            memoryview(data)[data_offset : data_offset + cbf_header["size"]],
+            cbf_header["slow"],
+            cbf_header["fast"],
         )
 
         return pixel_values

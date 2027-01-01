@@ -897,6 +897,16 @@ class ExperimentListFactory:
         """Load an experiment list from a json file."""
         filename = os.path.abspath(filename)
         directory = os.path.dirname(filename)
+        # A JSON document starts with { or [ after any whitespace or byte order
+        # mark. Reject anything else before reading it all: callers try every
+        # input file as experiments first, and a reflection file is often GBs.
+        with open(filename, "rb") as infile:
+            head = infile.read(4096)
+        head = head.removeprefix(b"\xef\xbb\xbf").lstrip()
+        if head and head[:1] not in (b"{", b"["):
+            raise InvalidExperimentListError(
+                f"Cannot interpret {filename} as an ExperimentList"
+            )
         try:
             with open(filename) as infile:
                 return ExperimentListFactory.from_json(

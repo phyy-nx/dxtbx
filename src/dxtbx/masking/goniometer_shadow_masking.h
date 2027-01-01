@@ -185,32 +185,44 @@ namespace dxtbx { namespace masking {
     }
 
     Image<bool> get_mask(const Detector &detector, double scan_angle) const {
+      Image<bool> mask;
+      for (std::size_t i = 0; i < detector.size(); i++) {
+        vec2<std::size_t> image_size = detector[i].get_image_size();
+        // (not initialized: the overload below fills every pixel)
+        mask.push_back(ImageTile<bool>(scitbx::af::versa<bool, scitbx::af::c_grid<2> >(
+          scitbx::af::c_grid<2>(image_size[1], image_size[0]),
+          scitbx::af::init_functor_null<bool>())));
+      }
+      get_mask(detector, scan_angle, mask);
+      return mask;
+    }
+
+    /**
+     * Write the mask into the tiles of mask (one per panel, of the panel's
+     * size), overwriting their contents
+     */
+    void get_mask(const Detector &detector, double scan_angle, Image<bool> mask) const {
       scitbx::af::shared<scitbx::af::shared<vec2<double> > > shadow_boundary =
         project_extrema(detector, scan_angle);
-
-      Image<bool> mask;
+      DXTBX_ASSERT(mask.n_tiles() == detector.size());
 
       for (std::size_t i = 0; i < detector.size(); i++) {
-        Panel panel = detector[i];
-
-        vec2<std::size_t> image_size = panel.get_image_size();
-        scitbx::af::versa<bool, scitbx::af::c_grid<2> > mask_data(
-          scitbx::af::c_grid<2>(image_size[1], image_size[0]), true);
-
-        ImageTile<bool> mask_tile(mask_data);
+        vec2<std::size_t> image_size = detector[i].get_image_size();
+        scitbx::af::ref<bool, scitbx::af::c_grid<2> > mask_data =
+          mask.tile(i).data().ref();
+        DXTBX_ASSERT(mask_data.accessor()[0] == image_size[1]);
+        DXTBX_ASSERT(mask_data.accessor()[1] == image_size[0]);
+        std::fill(mask_data.begin(), mask_data.end(), true);
 
         if (shadow_boundary[i].size() >= 3) {
-          mask_untrusted_polygon(mask_data.ref(), shadow_boundary[i].const_ref());
+          mask_untrusted_polygon(mask_data, shadow_boundary[i].const_ref());
         }
         if (invert_mask_) {
           for (std::size_t j = 0; j < mask_data.size(); j++) {
             mask_data[j] = !mask_data[j];
           }
         }
-        mask.push_back(mask_tile);
       }
-
-      return mask;
     }
 
     void set_goniometer_angles(scitbx::af::shared<double> angles) {

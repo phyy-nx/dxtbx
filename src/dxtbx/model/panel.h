@@ -13,6 +13,9 @@
 
 #include <memory>
 #include <string>
+#include <cmath>
+#include <type_traits>
+#include <limits>
 #include <iostream>
 #include <scitbx/array_family/shared.h>
 #include <scitbx/array_family/versa.h>
@@ -205,6 +208,41 @@ namespace dxtbx { namespace model {
                                      double attenuation_length) const {
       tiny<double, 2> xy_mm = pixel_to_millimeter(xy, attenuation_length);
       return get_lab_coord(xy_mm);
+    }
+
+    /**
+     * Get the lab coordinates of a grid of integer pixel coordinates, such as
+     * the pixel corners of a shoebox.
+     *
+     * result has a (slow, fast) grid of (ny, nx), and result(j, i) is set to
+     * get_pixel_lab_coord(vec2<double>(x0 + i, y0 + j), attenuation_length).
+     * All the points are converted with one call to the px -> mm strategy.
+     *
+     * The same attenuation length is used for every point. That is not what
+     * the single-argument get_pixel_lab_coord(xy) does: for a parallax-
+     * corrected panel it works out the attenuation length for each point.
+     */
+    void get_pixel_lab_coord_grid(
+      int x0,
+      int y0,
+      double attenuation_length,
+      scitbx::af::ref<vec3<double>, scitbx::af::c_grid<2>> result) const {
+      DXTBX_ASSERT(convert_coord_ != NULL);
+      std::size_t ny = result.accessor()[0];
+      std::size_t nx = result.accessor()[1];
+      scitbx::af::shared<vec2<double>> xy(
+        ny * nx, scitbx::af::init_functor_null<vec2<double>>());
+      for (std::size_t j = 0; j < ny; ++j) {
+        for (std::size_t i = 0; i < nx; ++i) {
+          xy[j * nx + i] = vec2<double>(x0 + (int)i, y0 + (int)j);
+        }
+      }
+      // Converted in place: xy becomes the millimeter coordinates
+      convert_coord_->to_millimeter(
+        *this, xy.const_ref(), attenuation_length, xy.ref());
+      for (std::size_t k = 0; k < xy.size(); ++k) {
+        result[k] = get_lab_coord(xy[k]);
+      }
     }
 
     double attenuation_length(tiny<double, 2> xy) const {
@@ -484,9 +522,32 @@ namespace dxtbx { namespace model {
       DXTBX_ASSERT(data.accessor()[0] == image_size_[1]);
       DXTBX_ASSERT(data.accessor()[1] == image_size_[0]);
       DXTBX_ASSERT(data.accessor().all_eq(mask.accessor()));
+      if (std::is_integral<T>::value) {
+        // exp48: for integer data, lo <= x <= hi is ceil(lo) <= x <= floor(hi),
+        // compared without converting every pixel to double
+        double lo = std::ceil(trusted_range_[0]);
+        double hi = std::floor(trusted_range_[1]);
+        double tmin = (double)std::numeric_limits<T>::min();
+        double tmax = (double)std::numeric_limits<T>::max();
+        bool none = !(lo <= hi) || lo > tmax || hi < tmin;
+        if (none) {
+          for (std::size_t i = 0; i < mask.size(); ++i) mask[i] = false;
+          return;
+        }
+        if (mask.size() == 0) return;
+        T l = (T)std::max(lo, tmin);
+        T h = (T)std::min(hi, tmax);
+        const T *d = &data[0];
+        bool *m = &mask[0];
+        std::size_t n = mask.size();
+        for (std::size_t i = 0; i < n; ++i) {
+          m[i] = m[i] & (d[i] >= l) & (d[i] <= h);
+        }
+        return;
+      }
       for (std::size_t i = 0; i < mask.size(); ++i) {
         mask[i] =
-          mask[i] && (trusted_range_[0] <= data[i] && data[i] <= trusted_range_[1]);
+          mask[i] & (trusted_range_[0] <= data[i]) & (data[i] <= trusted_range_[1]);
       }
     }
 

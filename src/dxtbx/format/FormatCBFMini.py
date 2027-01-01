@@ -20,7 +20,7 @@ from cctbx.eltbx import attenuation_coefficient
 from iotbx.detectors.pilatus_minicbf import PilatusImage
 from scitbx.array_family import flex
 
-from dxtbx.ext import read_int32, uncompress
+from dxtbx.ext import read_int32
 from dxtbx.format.FormatCBF import FormatCBF
 from dxtbx.format.FormatCBFMiniPilatusHelpers import get_pilatus_timestamp
 from dxtbx.format.FormatCBFMultiTile import cbf_wrapper
@@ -262,10 +262,10 @@ class FormatCBFMini(FormatCBF):
         )
 
         if cbf_header["byte_offset"]:
-            pixel_values = uncompress(
-                packed=data[data_offset : data_offset + cbf_header["size"]],
-                fast=cbf_header["fast"],
-                slow=cbf_header["slow"],
+            pixel_values = self._uncompress_pooled(
+                memoryview(data)[data_offset : data_offset + cbf_header["size"]],
+                cbf_header["slow"],
+                cbf_header["fast"],
             )
         elif cbf_header["no_compression"]:
             assert len(self.get_detector()) == 1

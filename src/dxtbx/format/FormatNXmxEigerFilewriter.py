@@ -1,13 +1,17 @@
 from __future__ import annotations
 
+import os
 import re
 from importlib.metadata import metadata
 
 import h5py
+import numpy as np
 import nxmx
 
 from scitbx.array_family import flex
 
+import dxtbx.ext
+from dxtbx import flumpy
 from dxtbx.format.FormatNXmx import FormatNXmx
 from dxtbx.nexus import _dataset_as_flex, get_detector_module_slices
 
@@ -66,6 +70,8 @@ class FormatNXmxEigerFilewriter(FormatNXmx):
             )
         except KeyError:
             self._bit_depth_image = None
+        # number of images in each data_nnnnnn dataset, filled in by get_raw_data
+        self._data_file_sizes = {}
 
     def _get_nxmx(self, fh: h5py.File):
         nxmx_obj = nxmx.NXmx(fh)
@@ -102,9 +108,13 @@ class FormatNXmxEigerFilewriter(FormatNXmx):
         # disk. See also:
         #   https://www.dectris.com/support/downloads/header-docs/nexus/
         bit_depth = self._bit_depth_image or self._bit_depth_readout
-        raw_data = get_raw_data(nxdata, nxdetector, index, bit_depth)
+        raw_data = get_raw_data(
+            nxdata, nxdetector, index, bit_depth, self._data_file_sizes
+        )
 
-        if bit_depth:
+        remapped = isinstance(raw_data, _TopRemapped)
+        raw_data = tuple(raw_data)
+        if bit_depth and not remapped:
             # if 32 bit then it is a signed int, I think if 8, 16 then it is
             # unsigned with the highest two values assigned as masking values
             if bit_depth == 32:
@@ -112,9 +122,11 @@ class FormatNXmxEigerFilewriter(FormatNXmx):
             else:
                 top = 2**bit_depth
             for data in raw_data:
-                d1d = data.as_1d()
-                d1d.set_selected(d1d == top - 1, -1)
-                d1d.set_selected(d1d == top - 2, -2)
+                # Usually no pixel is at the top of the range
+                if flex.max(data) >= top - 2:
+                    d1d = data.as_1d()
+                    d1d.set_selected(d1d == top - 1, -1)
+                    d1d.set_selected(d1d == top - 2, -2)
         return raw_data
 
 
@@ -123,6 +135,7 @@ def get_raw_data(
     nxdetector: nxmx.NXdetector,
     index: int,
     bit_depth: int | None = None,
+    data_file_sizes: dict[str, int] | None = None,
 ) -> tuple[flex.float | flex.double | flex.int, ...]:
     """Return the raw data for an NXdetector.
 
@@ -133,14 +146,30 @@ def get_raw_data(
     Specialized version for files written by the DECTRIS EIGER filewriter, which don't
     write a virtual dataset, and instead we have to manually identify the correct
     data_nnnnnn sub-dataset for a given index.
+
+    data_file_sizes maps data_nnnnnn dataset names to their number of images, for
+    the datasets opened so far. It is filled in as datasets are opened, so passing
+    the same dict to later calls means each call opens only the dataset that holds
+    the requested image. Datasets after that one are never opened, so their data
+    files need not exist.
     """
-    data_subsets = [v for k, v in sorted(nxdata.items()) if DATA_FILE_RE.match(k)]
-    for data in data_subsets:
-        if index < data.shape[0]:
+    if data_file_sizes is None:
+        data_file_sizes = {}
+    for key in sorted(k for k in nxdata if DATA_FILE_RE.match(k)):
+        data = None
+        if key not in data_file_sizes:
+            data = nxdata[key]
+            data_file_sizes[key] = data.shape[0]
+        if index < data_file_sizes[key]:
+            if data is None:
+                data = nxdata[key]
             break
-        index -= data.shape[0]
-    if index >= data.shape[0]:
+        index -= data_file_sizes[key]
+    else:
         raise IndexError(f"Out of range index for raw data {index}")
+    fast = _read_whole_image_fast(data, index, nxdetector, bit_depth)
+    if fast is not None:
+        return fast
     all_data = []
     sliced_outer = data[index]
     for module_slices in get_detector_module_slices(nxdetector):
@@ -149,3 +178,40 @@ def get_raw_data(
         )
         all_data.append(data_as_flex)
     return tuple(all_data)
+
+
+class _TopRemapped(tuple):
+    """exp48: image modules whose top two values are already mapped to -1/-2"""
+
+
+def _read_whole_image_fast(data, index, nxdetector, bit_depth):
+    """exp48: single-module uint16 images in whole-image bitshuffle/LZ4 chunks:
+    decompress directly (dxtbx.format._bslz4_direct) and convert to int32 with
+    the top two values mapped to -1/-2 in one place. Returns None otherwise."""
+    if os.environ.get("DXTBX_NO_DIRECT_CHUNK"):
+        return None
+    slices = list(get_detector_module_slices(nxdetector))
+    if len(slices) != 1 or bit_depth not in (None, 16):
+        return None
+    shape = data.shape[1:]
+    if tuple(slices[0]) != tuple(slice(0, n, 1) for n in shape):
+        return None
+    if data.dtype != np.uint16:
+        return None
+    from dxtbx.format import _bslz4_direct
+
+    raw = _bslz4_direct.read_image(data, index)
+    if raw is None:
+        return None
+    # one pass in C++; for 16 bit, top - 1 -> -1 and top - 2 -> -2 (as the
+    # caller would do afterwards)
+    out = dxtbx.ext.uint16_as_flex_int(
+        raw,
+        shape[0],
+        shape[1],
+        bit_depth == 16,
+        out=flumpy.from_numpy(_bslz4_direct.pooled_empty(shape, np.int32)),
+    )
+    if bit_depth == 16:
+        return _TopRemapped((out,))
+    return (out,)

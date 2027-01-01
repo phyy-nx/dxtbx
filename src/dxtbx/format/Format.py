@@ -13,6 +13,7 @@ import bz2
 import functools
 import gzip
 import os
+import sys
 from collections.abc import Callable
 from io import IOBase
 from typing import TYPE_CHECKING, ClassVar
@@ -28,11 +29,15 @@ from dxtbx.model.goniometer import GoniometerFactory
 from dxtbx.model.scan import ScanFactory
 from dxtbx.sequence_filenames import template_regex
 from dxtbx.util import get_url_scheme
+from dxtbx.util.array_pool import ArrayPool
 
 if TYPE_CHECKING:
     from dxtbx.masking import GoniometerShadowMasker
 
 _cache_controller = dxtbx.filecache_controller.simple_controller()
+
+# The arrays of Format._read_uint16_as_int
+_read_pool = ArrayPool()
 
 
 def abstract(cls):
@@ -538,6 +543,49 @@ class Format:
     # Helper functions for dealing with compressed images.             #
     #                                                                  #
     ####################################################################
+
+    @staticmethod
+    def _uncompress_pooled(packed, slow, fast):
+        """The CBF byte-offset compressed packed (bytes-like) of slow x fast
+        pixels as a flex.int, in a reused array (see ArrayPool)"""
+        import numpy as np
+
+        from dxtbx import flumpy
+        from dxtbx.ext import uncompress
+
+        out = flumpy.from_numpy(_read_pool.empty((slow, fast), np.int32))
+        return uncompress(packed=packed, slow=slow, fast=fast, out=out)
+
+    @staticmethod
+    def _read_uint16_as_int(filename, offset, count, byteswap=False, subtract=0):
+        """exp48: read count uint16 values at offset of an uncompressed file
+        straight into a flex.int (numpy), minus subtract, or return None for
+        compressed files or short reads so that the caller uses its streambuf
+        reader. Reading through the file cache and a streambuf costs ~5x more."""
+        filename = os.fspath(filename)
+        if not isinstance(filename, str) or filename.endswith((".bz2", ".gz")):
+            return None
+        import numpy as np
+
+        from dxtbx import flumpy
+
+        big = byteswap != (sys.byteorder == "big")
+        # (reused arrays: new ones of an image cost page faults; see ArrayPool)
+        raw = _read_pool.empty((count,), ">u2" if big else "<u2")
+        try:
+            with open(filename, "rb") as f:
+                f.seek(offset)
+                nread = f.readinto(raw)
+        except (OSError, ValueError):
+            return None
+        if nread != raw.nbytes:
+            return None
+        data = _read_pool.empty((count,), np.int32)
+        np.copyto(data, raw, casting="unsafe")
+        del raw
+        if subtract:
+            data -= subtract
+        return flumpy.from_numpy(data)
 
     @classmethod
     def open_file(cls, filename: str | bytes | os.PathLike, mode="rb"):

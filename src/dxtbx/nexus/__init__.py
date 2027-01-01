@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import itertools
 import logging
+import os
 import pathlib
 from typing import Literal, Optional
 
@@ -575,6 +576,33 @@ def _dataset_as_flex(
     return data_flex
 
 
+def _read_uint32_vds_direct(data: h5py.Dataset, index: int) -> np.ndarray | None:
+    """exp48: image index of a virtual dataset with one source covering all of
+    it, stored one image per bitshuffle/LZ4 chunk, decompressed straight from
+    the raw chunk (dxtbx.format._bslz4_direct); None if not applicable."""
+    if os.environ.get("DXTBX_NO_DIRECT_CHUNK"):
+        return None
+    from dxtbx.format import _bslz4_direct
+
+    vsources = data.virtual_sources()
+    if len(vsources) != 1:
+        return None
+    source = vsources[0]
+    whole = ((0,) * data.ndim, tuple(n - 1 for n in data.shape))
+
+    def covers_all(space):
+        if space.get_select_type() == h5py.h5s.SEL_ALL:
+            return tuple(space.shape) == tuple(data.shape)
+        try:
+            return space.get_select_bounds() == whole
+        except ValueError:
+            return False
+
+    if not (covers_all(source.vspace) and covers_all(source.src_space)):
+        return None
+    return _bslz4_direct.read_image(data.file[source.dset_name], index, fresh=True)
+
+
 def get_raw_data(
     nxdata: nxmx.NXdata,
     nxdetector: nxmx.NXdetector,
@@ -596,7 +624,28 @@ def get_raw_data(
     else:
         data = list(nxdata.values())[0]
     all_data = []
-    sliced_outer = data[index]
+
+    # Handle a common special case. If we have a int64 virtual dataset over uint32 data,
+    # then reading it naively would result in a 32-64-32 bit round trip of the full
+    # frame data. Instead we read the data into uint32 directly and reinterpret as
+    # int32. This follows the same convention in the _dataset_as_flex docstring,
+    # where the nominally unsafe uint32->int32 conversion is allowed if bit_depth is
+    # set to 32.
+    uint32_source = False
+    if bit_depth == 32 and data.is_virtual and data.dtype == np.int64:
+        source = data.virtual_sources()[0]
+        uint32_source = (
+            source.file_name == "." and data.file[source.dset_name].dtype == np.uint32
+        )
+    if uint32_source:
+        sliced_outer = _read_uint32_vds_direct(data, index)
+        if sliced_outer is None:
+            sliced_outer = np.empty(data.shape[1:], dtype=np.uint32)
+            data.read_direct(sliced_outer, np.s_[index])
+        sliced_outer = sliced_outer.view(np.int32)
+    else:
+        sliced_outer = data[index]
+
     for module_slices in get_detector_module_slices(nxdetector):
         data_as_flex = _dataset_as_flex(
             sliced_outer, tuple(module_slices), bit_depth=bit_depth

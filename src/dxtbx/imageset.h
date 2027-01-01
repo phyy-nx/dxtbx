@@ -917,7 +917,7 @@ public:
           external_mask.tile(i).data().const_ref();
         DXTBX_ASSERT(m1.accessor().all_eq(m2.accessor()));
         for (std::size_t j = 0; j < m1.size(); ++j) {
-          m1[j] = m1[j] && m2[j];
+          m1[j] = m1[j] & m2[j];
         }
       }
     }
@@ -949,8 +949,19 @@ public:
    * @returns The mask
    */
   Image<bool> get_trusted_range_mask(Image<bool> mask, std::size_t index) {
+    // Compare int data directly: converting it to double is exact but costly
+    ImageBuffer raw = get_raw_data(index);
+    if (raw.is_int()) {
+      return get_trusted_range_mask(mask, raw.as_int(), index);
+    }
+    return get_trusted_range_mask(mask, get_raw_data_as_double(index), index);
+  }
+
+  template <typename T>
+  Image<bool> get_trusted_range_mask(Image<bool> mask,
+                                     Image<T> data,
+                                     std::size_t index) {
     Detector detector = detail::safe_dereference(get_detector_for_image(index));
-    Image<double> data = get_raw_data_as_double(index);
     DXTBX_ASSERT(mask.n_tiles() == data.n_tiles());
     DXTBX_ASSERT(data.n_tiles() == detector.size());
     for (std::size_t i = 0; i < detector.size(); ++i) {
@@ -976,6 +987,17 @@ public:
    */
   Image<bool> get_mask(std::size_t index) {
     return get_dynamic_mask(index);
+  }
+
+  /**
+   * exp48: the mask for an image without the trusted range applied (static
+   * mask plus any per-image masker), for callers that apply the trusted range
+   * themselves to the raw pixels they use.
+   * @param index The image index
+   * @returns The image mask
+   */
+  virtual Image<bool> get_mask_without_trusted_range(std::size_t index) {
+    return get_static_mask();
   }
 
   /**
@@ -1377,6 +1399,22 @@ public:
 
     // Return the dynamic mask
     return get_trusted_range_mask(get_static_mask(dyn_mask), index);
+  }
+
+  /**
+   * exp48: as get_dynamic_mask, without the trusted range
+   */
+  virtual Image<bool> get_mask_without_trusted_range(std::size_t index) {
+    ImageSetData::masker_ptr masker = data_.masker();
+    Image<bool> dyn_mask;
+    if (masker != NULL) {
+      DXTBX_ASSERT(scan_ != NULL);
+      DXTBX_ASSERT(detector_ != NULL);
+      double scan_angle = rad_as_deg(
+        scan_->get_angle_from_image_index(index + scan_->get_image_range()[0]));
+      dyn_mask = masker->get_mask(*detector_, scan_angle);
+    }
+    return get_static_mask(dyn_mask);
   }
 
   /**

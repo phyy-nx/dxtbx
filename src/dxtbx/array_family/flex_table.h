@@ -4,6 +4,8 @@
 #include <algorithm>
 #include <vector>
 #include <map>
+#include <type_traits>
+#include <cstring>
 #include <memory>
 #include <boost/python.hpp>
 #include <boost/variant.hpp>
@@ -199,13 +201,35 @@ namespace dxtbx { namespace af {
       }
     };
 
+    /**
+     * exp48: the value new rows get on resize. T() leaves the elements of
+     * scitbx vec2/vec3/mat3 and af::tiny types uninitialised (their default
+     * constructors do nothing), so rows added by extend() for columns the
+     * other table lacks held whatever the heap had; zero such types.
+     */
+    template <typename E>
+    static E zero_value() {
+      return zero_value_impl<E>(
+        std::integral_constant<bool, std::is_trivially_copyable<E>::value>());
+    }
+    template <typename E>
+    static E zero_value_impl(std::true_type) {
+      E e;
+      std::memset(static_cast<void *>(&e), 0, sizeof(E));
+      return e;
+    }
+    template <typename E>
+    static E zero_value_impl(std::false_type) {
+      return E();
+    }
+
     /** Resize each column */
     struct resize_visitor : boost::static_visitor<void> {
       size_type n_;
       resize_visitor(size_type n) : n_(n) {}
       template <typename T>
       void operator()(T &v) const {
-        v.resize(n_);
+        v.resize(n_, zero_value<typename T::value_type>());
       }
     };
 
